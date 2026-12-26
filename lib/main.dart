@@ -1,53 +1,12 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:workmanager/workmanager.dart';
+import 'package:material_ui/material_ui.dart';
 
-import 'src/alarms.dart';
 import 'src/app.dart';
-import 'src/background.dart';
-import 'theme/theme_provider.dart';
-
-@pragma('vm:entry-point')
-void callbackDispatcher() {
-  Workmanager().executeTask((task, inputData) async {
-    return await runBackgroundPoll();
-  });
-}
+import 'src/list_store.dart';
+import 'src/reminders.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  final themeProvider = ThemeProvider();
-  await themeProvider.load();
-
-  if (!kIsWeb) {
-    await AlarmService.instance.init();
-    AlarmService.instance.onNotificationTap = navigateToAlarmAction;
-  }
-  final launchRec =
-      kIsWeb ? null : await AlarmService.instance.getLaunchAlarmRecord();
-
-  if (!kIsWeb) {
-    await Workmanager().initialize(callbackDispatcher);
-    await Workmanager().registerPeriodicTask(
-      'soma-calendar-poll',
-      'calendarPoll',
-      frequency: const Duration(minutes: 15),
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-    );
-  }
-
-  runApp(
-    ChangeNotifierProvider.value(
-      value: themeProvider,
-      child: const SomaAlarmApp(),
-    ),
-  );
-
-  if (launchRec != null) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      navigateToAlarmAction(launchRec);
-    });
-  }
+  final store = await ListStore.load();
+  final reminders = Reminders();
+  runApp(PulseApp(store: store, reminders: reminders));
 }

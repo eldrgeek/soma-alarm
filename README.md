@@ -1,68 +1,60 @@
-# Sidekick (Android)
+# Pulse (Android)
 
-Android (Flutter) calendar alarm + morning routine app for the SOMA stack.
+A morning checklist and an evening checklist. That is the whole app.
 
-## What it does
+- Opens on the list for the time of day: morning until 3 PM, evening after.
+- Tap a line to tick it. The time you ticked it shows beside it.
+- Ticks clear at 4 AM, so an evening list finished after midnight still counts.
+- One ordinary notification a day for each list (6:00 AM and 8:30 PM to start).
+  It is never an alarm. Change the time or turn it off in Settings.
+- The pencil lets you add, rename, reorder and remove items.
+- An item that mentions "calendar", "alarm" or "I'm up" gets a button that opens
+  the calendar, the clock's alarms, or a WhatsApp message to send.
 
-- Reads on-device calendars (no Google API tokens — uses `device_calendar`).
-- Polls every 15 min for events in the next 24h.
-- Fires a **lead alarm** N minutes before each event (default 15) via Android `AlarmManager.setAlarmClock` (Doze-bypassing).
-- Notification actions: **Snooze 5 / Snooze 10 / Dismiss**.
-- A second alarm fires at T-0 unless dismissed.
-- **Morning routine** alarm at 7am daily with a checklist UI (sqflite, daily reset).
-  - Defaults: Wear OMI / OMI charged? / Limitless Pendant on? / Phone charged?
-- POSTs every alarm event to the configured SOMA webhook.
+## Loading the lists
 
-## Stack
+This repository and its CI builds are public, so **no list content ships in the
+app. Keep it that way: do not add real items to the code or the tests.** Copy
+text in this form, then tap **Paste my lists**:
 
-Flutter • Material 3 (dark default) • `device_calendar` • `flutter_local_notifications` (alarmClock mode) • `workmanager` (15-min periodic poll) • `sqflite` • `http` • `shared_preferences`.
+```
+AM
+First morning item
+Second morning item
 
-## First-run setup — IMPORTANT for Mike
+PM
+First evening item
+```
 
-Before the build/dev workflow can succeed on macOS, grant the relevant macOS access in **System Settings → Privacy & Security**:
-
-- **Calendar** → Terminal / Claude Code / your IDE (so dev workflows can introspect)
-- **Microphone** → Terminal / Claude Code (for voice integrations downstream)
-- **Camera** → Terminal / Claude Code (for capture-based test paths)
-- **Accessibility** → Terminal / Claude Code (so AX-driven mac-controller tooling works alongside this repo)
-
-These do not affect the Pixel install, but they unblock the surrounding SOMA dev tooling on the Mac. (The runtime Pixel permissions — Calendar read, notifications, exact-alarm — are requested by the app itself on first launch.)
+Settings has **Copy my lists** (a backup in the same form) and **Paste my
+lists** (replaces them). Everything stays on the phone. The app has no internet
+permission.
 
 ## Build
 
 ```bash
 flutter pub get
+flutter analyze
+flutter test
 flutter build apk --release
 ```
 
-CI builds an APK on every push to `main` (see `.github/workflows/android.yml`); download from the workflow run's artifacts.
-
-## Configuration
-
-Webhook URL, lead time, morning alarm time, and morning enable toggle live in **Settings** inside the app. Default webhook is a placeholder; change it to the real Contabo endpoint once the SOMA inbound route is live.
+CI does the same on every pull request and push to `main`, and uploads the APK
+as `pulse-release-apk`. Release builds are signed with the building machine's
+debug key, and each CI run has a different one. Android will not install a build
+over one signed with another key, so copy the lists, uninstall, install, paste.
 
 ## Layout
 
 ```
-lib/
-  main.dart                # entry + WorkManager setup
-  src/
-    app.dart               # MaterialApp / theme
-    home_page.dart         # upcoming events + scheduled alarms
-    settings.dart          # SharedPreferences wrapper
-    settings_page.dart     # settings UI
-    calendar.dart          # device_calendar reader
-    alarms.dart            # notifications, scheduling, action handling
-    background.dart        # WorkManager poll body
-    webhook.dart           # SOMA webhook POST
-    checklist.dart         # sqflite repo
-    checklist_page.dart    # routine + items UI
-android/                   # Android scaffold (manifest with all permissions)
-.github/workflows/         # APK CI
+lib/main.dart
+lib/src/list_store.dart     lists, ticks, day rollover, import and export
+lib/src/list_page.dart      the checklist and the editor
+lib/src/settings_page.dart  reminder times, copy and paste
+lib/src/reminders.dart      the two daily notifications
+lib/src/shortcuts.dart      calendar, alarms and "I'm up" buttons
+server/                     old alarm webhook for the VPS; the app no longer calls it
 ```
 
-## Open work
-
-- Live-device testing on Mike's Pixel (permissions, Doze behavior, snooze loop, boot-receiver re-scheduling).
-- Confirm Contabo webhook endpoint shape and auth.
-- Add Wave-1 OMI / Limitless integrations once those land.
+Versions before 1.0 were a calendar alarm, a chat with Dee and a project board.
+They are in the git history.
