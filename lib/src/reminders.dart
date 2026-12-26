@@ -19,9 +19,8 @@ class Reminders {
   /// tapped, including the tap that started the app.
   Future<void> start(void Function(DayList) onOpen) async {
     tzdata.initializeTimeZones();
-    tz.setLocalLocation(
-      tz.getLocation(await FlutterTimezone.getLocalTimezone()),
-    );
+    final zone = await FlutterTimezone.getLocalTimezone();
+    tz.setLocalLocation(tz.getLocation(zone.identifier));
 
     void open(NotificationResponse? r) {
       for (final l in DayList.values) {
@@ -30,7 +29,7 @@ class Reminders {
     }
 
     await _plugin.initialize(
-      const InitializationSettings(
+      settings: const InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       ),
       onDidReceiveNotificationResponse: open,
@@ -81,7 +80,7 @@ class Reminders {
   }
 
   Future<void> _schedule(DayList list) async {
-    await _plugin.cancel(list.index);
+    await _plugin.cancel(id: list.index);
     if (!await enabled(list)) return;
     final t = await time(list);
     final now = tz.TZDateTime.now(tz.local);
@@ -104,11 +103,11 @@ class Reminders {
       );
     }
     await _plugin.zonedSchedule(
-      list.index,
-      '${list.title} list',
-      'Tap to open it',
-      when,
-      const NotificationDetails(
+      id: list.index,
+      title: '${list.title} list',
+      body: 'Tap to open it',
+      scheduledDate: when,
+      notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           _channel,
           'Daily lists',
@@ -119,8 +118,6 @@ class Reminders {
         ),
       ),
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
       matchDateTimeComponents: DateTimeComponents.time,
       payload: list.name,
     );
