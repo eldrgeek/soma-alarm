@@ -5,26 +5,54 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'person.dart';
 
-/// The checklists. [title] is what the screen shows, [heading] is the line that
-/// starts the list in pasted text.
-enum DayList {
-  wake('Wake up', 'WAKE UP'),
-  am('Morning', 'AM'),
-  pm('Evening', 'PM');
+/// A checklist. Three are built in. The rest are Mike's own.
+@immutable
+class CheckList {
+  const CheckList({required this.id, required this.title, this.daily = false});
 
-  const DayList(this.title, this.heading);
+  static const wake = CheckList(id: 'wake', title: 'Wake up', daily: true);
+  static const am = CheckList(id: 'am', title: 'Morning', daily: true);
+  static const pm = CheckList(id: 'pm', title: 'Evening', daily: true);
+  static const builtIn = [wake, am, pm];
+
+  final String id;
   final String title;
-  final String heading;
+
+  /// Whether ticks clear each day. If not, they stay until cleared by hand.
+  final bool daily;
+
+  bool get isBuiltIn => builtIn.contains(this);
+
+  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'daily': daily};
+
+  factory CheckList.fromJson(Map<String, dynamic> j) => CheckList(
+    id: j['id'] as String,
+    title: j['title'] as String,
+    daily: j['daily'] as bool,
+  );
+
+  @override
+  bool operator ==(Object other) => other is CheckList && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
 }
 
 /// What pasted text held. Only the sections that were there and not empty.
 class PastedLists {
-  final Map<DayList, List<String>> lists = {};
+  /// Built-in lists by the list itself.
+  final Map<CheckList, List<String>> lists = {};
+
+  /// Mike's own lists by title.
+  final Map<String, ({bool daily, List<String> items})> own = {};
   final List<String> people = [];
 
-  bool get isEmpty => lists.isEmpty && people.isEmpty;
-  int get count =>
-      people.length + lists.values.fold(0, (n, items) => n + items.length);
+  bool get isEmpty => lists.isEmpty && own.isEmpty && people.isEmpty;
+  int get count => [
+    people,
+    ...lists.values,
+    ...own.values.map((l) => l.items),
+  ].fold(0, (n, items) => n + items.length);
 }
 
 class CheckItem {
@@ -49,7 +77,13 @@ class ListStore extends ChangeNotifier {
   static const _kLists = 'lists_v1';
   static const _kTicks = 'ticks_v1';
   static const _kPeople = 'people_v1';
+  static const _kOwn = 'own_lists_v1';
   static const _peopleHeading = 'PEOPLE';
+  static final _headings = {
+    CheckList.wake: 'WAKE UP',
+    CheckList.am: 'AM',
+    CheckList.pm: 'PM',
+  };
 
   /// A new day starts at 4 AM, so an evening list finished after midnight still
   /// belongs to the evening it started in.
@@ -64,9 +98,10 @@ class ListStore extends ChangeNotifier {
   final SharedPreferences _prefs;
   final DateTime Function() _now;
 
-  final Map<DayList, List<CheckItem>> _lists = {
-    for (final l in DayList.values) l: <CheckItem>[],
+  final Map<CheckList, List<CheckItem>> _lists = {
+    for (final l in CheckList.builtIn) l: <CheckItem>[],
   };
+  List<CheckList> _own = [];
   List<Person> _people = [];
   Map<int, DateTime> _ticks = {};
   String _tickDay = '';
@@ -81,12 +116,19 @@ class ListStore extends ChangeNotifier {
   }
 
   void _read() {
+    final own = _prefs.getString(_kOwn);
+    if (own != null) {
+      _own = [
+        for (final l in jsonDecode(own) as List<dynamic>)
+          CheckList.fromJson(l as Map<String, dynamic>),
+      ];
+    }
     final lists = _prefs.getString(_kLists);
     if (lists != null) {
       final j = jsonDecode(lists) as Map<String, dynamic>;
-      for (final l in DayList.values) {
+      for (final l in [...CheckList.builtIn, ..._own]) {
         _lists[l] = [
-          for (final i in (j[l.name] as List<dynamic>? ?? const []))
+          for (final i in (j[l.id] as List<dynamic>? ?? const []))
             CheckItem.fromJson(i as Map<String, dynamic>),
         ];
       }
@@ -102,6 +144,9 @@ class ListStore extends ChangeNotifier {
         for (final e in (j['at'] as Map<String, dynamic>).entries)
           int.parse(e.key): DateTime.parse(e.value as String),
       };
+      // An id is used again once its item is gone, so drop ticks left behind.
+      final ids = {for (final i in _lists.values.expand((l) => l)) i.id};
+      _ticks.removeWhere((id, _) => !ids.contains(id));
     }
     final people = _prefs.getString(_kPeople);
     if (people != null) {
@@ -127,30 +172,85 @@ class ListStore extends ChangeNotifier {
     final today = _date(_day(_now()));
     if (_tickDay == today) return false;
     _tickDay = today;
-    _ticks = {};
+    for (final MapEntry(key: list, value: items) in _lists.entries) {
+      if (list.daily) items.forEach(_untick);
+    }
     return true;
   }
+
+  void _untick(CheckItem item) => _ticks.remove(item.id);
 
   /// Clears yesterday's ticks if the day has changed.
   void refreshDay() {
     if (_rollIfNewDay()) notifyListeners();
   }
 
-  DayList get listForNow {
+  CheckList get listForNow {
     final h = _now().hour;
-    if (h >= eveningHour || h < dayStartHour) return DayList.pm;
-    final wakeLeft = doneCount(DayList.wake) < _lists[DayList.wake]!.length;
-    return h < wakeEndHour && wakeLeft ? DayList.wake : DayList.am;
+    if (h >= eveningHour || h < dayStartHour) return CheckList.pm;
+    final wakeLeft = doneCount(CheckList.wake) < _lists[CheckList.wake]!.length;
+    return h < wakeEndHour && wakeLeft ? CheckList.wake : CheckList.am;
   }
 
-  bool get isEmpty => _people.isEmpty && _lists.values.every((l) => l.isEmpty);
+  bool get isEmpty =>
+      _own.isEmpty && _people.isEmpty && _lists.values.every((l) => l.isEmpty);
 
-  List<CheckItem> items(DayList list) => List.unmodifiable(_lists[list]!);
+  List<CheckList> get ownLists => List.unmodifiable(_own);
+
+  Future<CheckList> addList(String title, {bool daily = false}) async {
+    final list = _newList(title, daily: daily);
+    notifyListeners();
+    await _saveLists();
+    return list;
+  }
+
+  CheckList _newList(String title, {required bool daily}) {
+    // The time keeps a new list from taking the id of a deleted one.
+    final id = 'own-${_now().microsecondsSinceEpoch}-${_own.length}';
+    final list = CheckList(id: id, title: title.trim(), daily: daily);
+    _own.add(list);
+    _lists[list] = [];
+    return list;
+  }
+
+  /// Renames one of Mike's own lists or changes whether it starts fresh daily.
+  Future<CheckList> changeList(
+    CheckList list, {
+    required String title,
+    required bool daily,
+  }) async {
+    final at = _own.indexOf(list);
+    if (at < 0 || title.trim().isEmpty) return list;
+    final changed = CheckList(id: list.id, title: title.trim(), daily: daily);
+    _own[at] = changed;
+    // Take the entry out first: a map keeps the old key when the new is equal.
+    _lists[changed] = _lists.remove(list)!;
+    notifyListeners();
+    await _saveLists();
+    return changed;
+  }
+
+  Future<void> deleteList(CheckList list) async {
+    if (!_own.remove(list)) return;
+    _lists.remove(list)?.forEach(_untick);
+    notifyListeners();
+    await _saveLists();
+    await _saveTicks();
+  }
+
+  Future<void> clearTicks(CheckList list) async {
+    _lists[list]?.forEach(_untick);
+    notifyListeners();
+    await _saveTicks();
+  }
+
+  List<CheckItem> items(CheckList list) =>
+      List.unmodifiable(_lists[list] ?? const <CheckItem>[]);
 
   DateTime? tickedAt(CheckItem item) => _ticks[item.id];
 
-  int doneCount(DayList list) =>
-      _lists[list]!.where((i) => _ticks.containsKey(i.id)).length;
+  int doneCount(CheckList list) =>
+      items(list).where((i) => _ticks.containsKey(i.id)).length;
 
   Future<void> toggle(CheckItem item) async {
     _rollIfNewDay();
@@ -159,7 +259,7 @@ class ListStore extends ChangeNotifier {
     await _saveTicks();
   }
 
-  Future<void> add(DayList list, String label) async {
+  Future<void> add(CheckList list, String label) async {
     final text = label.trim();
     if (text.isEmpty) return;
     _lists[list]!.add(CheckItem(id: _nextId++, label: text));
@@ -167,7 +267,7 @@ class ListStore extends ChangeNotifier {
     await _saveLists();
   }
 
-  Future<void> rename(DayList list, CheckItem item, String label) async {
+  Future<void> rename(CheckList list, CheckItem item, String label) async {
     final text = label.trim();
     final at = _lists[list]!.indexWhere((i) => i.id == item.id);
     if (text.isEmpty || at < 0) return;
@@ -177,7 +277,7 @@ class ListStore extends ChangeNotifier {
   }
 
   /// Removes [item] and returns where it was, for undo.
-  Future<int> remove(DayList list, CheckItem item) async {
+  Future<int> remove(CheckList list, CheckItem item) async {
     final at = _lists[list]!.indexWhere((i) => i.id == item.id);
     if (at < 0) return at;
     _lists[list]!.removeAt(at);
@@ -186,14 +286,16 @@ class ListStore extends ChangeNotifier {
     return at;
   }
 
-  Future<void> insert(DayList list, int at, CheckItem item) async {
-    _lists[list]!.insert(at.clamp(0, _lists[list]!.length), item);
+  Future<void> insert(CheckList list, int at, CheckItem item) async {
+    final items = _lists[list];
+    if (items == null) return;
+    items.insert(at.clamp(0, items.length), item);
     notifyListeners();
     await _saveLists();
   }
 
   /// Moves an item. [to] is its index after it has been taken out of [from].
-  Future<void> move(DayList list, int from, int to) async {
+  Future<void> move(CheckList list, int from, int to) async {
     final items = _lists[list]!;
     items.insert(to, items.removeAt(from));
     notifyListeners();
@@ -254,18 +356,30 @@ class ListStore extends ChangeNotifier {
   }
 
   /// Reads text in which a line with a list's heading (WAKE UP, AM, PM or
-  /// PEOPLE) starts that list and its items follow, one per line.
+  /// PEOPLE) starts that list and its items follow, one per line. One of Mike's
+  /// own starts with "LIST: Its title", or "DAILY LIST: Its title".
   static PastedLists parse(String text) {
     final found = PastedLists();
     final sections = <String, List<String>>{
-      for (final l in DayList.values)
-        l.heading.replaceAll(' ', ''): found.lists[l] = [],
+      for (final l in CheckList.builtIn)
+        _headings[l]!.replaceAll(' ', ''): found.lists[l] = [],
       _peopleHeading: found.people,
     };
+    final ownHeading = RegExp(
+      r'^[#*\s]*(daily )?list:\s*(.+?)[*\s]*$',
+      caseSensitive: false,
+    );
     List<String>? current;
     for (final raw in const LineSplitter().convert(text)) {
       final line = raw.trim().replaceFirst(RegExp(r'^[-*•]\s+'), '');
       if (line.isEmpty || line.startsWith('```')) continue;
+      final titled = ownHeading.firstMatch(line);
+      if (titled != null) {
+        final list = (daily: titled[1] != null, items: <String>[]);
+        found.own[titled[2]!] = list;
+        current = list.items;
+        continue;
+      }
       final heading = line
           .replaceAll(RegExp(r'[#:*\s]'), '')
           .toUpperCase()
@@ -288,7 +402,15 @@ class ListStore extends ChangeNotifier {
   Future<int> importText(String text) async {
     final pasted = parse(text);
     if (pasted.isEmpty) return 0;
-    for (final MapEntry(key: list, value: labels) in pasted.lists.entries) {
+    final incoming = {...pasted.lists};
+    for (final MapEntry(key: title, :value) in pasted.own.entries) {
+      final at = _own.indexWhere(
+        (l) => l.title.toLowerCase() == title.toLowerCase(),
+      );
+      final list = at < 0 ? _newList(title, daily: value.daily) : _own[at];
+      incoming[list] = value.items;
+    }
+    for (final MapEntry(key: list, value: labels) in incoming.entries) {
       final old = [..._lists[list]!];
       _lists[list] = [
         for (final label in labels)
@@ -320,9 +442,9 @@ class ListStore extends ChangeNotifier {
   }
 
   String exportText() => [
-    for (final l in DayList.values)
+    for (final l in CheckList.builtIn)
       if (_lists[l]!.isNotEmpty)
-        [l.heading, for (final i in _lists[l]!) i.label].join('\n'),
+        [_headings[l]!, for (final i in _lists[l]!) i.label].join('\n'),
     if (_people.isNotEmpty)
       [
         _peopleHeading,
@@ -334,6 +456,11 @@ class ListStore extends ChangeNotifier {
             if (p.last != null) 'last ${_date(_day(p.last!))}',
           ].join(', '),
       ].join('\n'),
+    for (final l in _own)
+      [
+        '${l.daily ? 'DAILY LIST' : 'LIST'}: ${l.title}',
+        for (final i in _lists[l]!) i.label,
+      ].join('\n'),
   ].join('\n\n');
 
   Future<void> _savePeople() => _prefs.setString(
@@ -341,13 +468,19 @@ class ListStore extends ChangeNotifier {
     jsonEncode([for (final p in _people) p.toJson()]),
   );
 
-  Future<void> _saveLists() => _prefs.setString(
-    _kLists,
-    jsonEncode({
-      for (final e in _lists.entries)
-        e.key.name: [for (final i in e.value) i.toJson()],
-    }),
-  );
+  Future<void> _saveLists() async {
+    await _prefs.setString(
+      _kOwn,
+      jsonEncode([for (final l in _own) l.toJson()]),
+    );
+    await _prefs.setString(
+      _kLists,
+      jsonEncode({
+        for (final e in _lists.entries)
+          e.key.id: [for (final i in e.value) i.toJson()],
+      }),
+    );
+  }
 
   Future<void> _saveTicks() => _prefs.setString(
     _kTicks,

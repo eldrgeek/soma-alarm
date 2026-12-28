@@ -17,14 +17,14 @@ class Reminders {
 
   /// Prepares notifications and schedules both. [onOpen] runs when one is
   /// tapped, including the tap that started the app.
-  Future<void> start(void Function(DayList) onOpen) async {
+  Future<void> start(void Function(CheckList) onOpen) async {
     tzdata.initializeTimeZones();
     final zone = await FlutterTimezone.getLocalTimezone();
     tz.setLocalLocation(tz.getLocation(zone.identifier));
 
     void open(NotificationResponse? r) {
-      for (final l in DayList.values) {
-        if (l.name == r?.payload) onOpen(l);
+      for (final l in CheckList.builtIn) {
+        if (l.id == r?.payload) onOpen(l);
       }
     }
 
@@ -48,44 +48,44 @@ class Reminders {
     // Also clears calendar alarms left by versions of Pulse before 1.0.
     await _plugin.cancelAll();
     _ready = true;
-    for (final l in DayList.values) {
+    for (final l in CheckList.builtIn) {
       await _schedule(l);
     }
   }
 
-  static TimeOfDay _default(DayList list) => switch (list) {
-    DayList.wake => const TimeOfDay(hour: 6, minute: 0),
-    DayList.am => const TimeOfDay(hour: 6, minute: 30),
-    DayList.pm => const TimeOfDay(hour: 20, minute: 30),
+  static TimeOfDay _default(CheckList list) => switch (list) {
+    CheckList.wake => const TimeOfDay(hour: 6, minute: 0),
+    CheckList.am => const TimeOfDay(hour: 6, minute: 30),
+    _ => const TimeOfDay(hour: 20, minute: 30),
   };
 
   /// The morning list starts off: finishing the wake-up list leads to it, and
   /// a second notification half an hour after the first is one to ignore.
-  static bool _defaultOn(DayList list) => list != DayList.am;
+  static bool _defaultOn(CheckList list) => list != CheckList.am;
 
-  Future<TimeOfDay> time(DayList list) async {
+  Future<TimeOfDay> time(CheckList list) async {
     final minutes = (await SharedPreferences.getInstance()).getInt(
-      'time_${list.name}',
+      'time_${list.id}',
     );
     if (minutes == null) return _default(list);
     return TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
   }
 
-  Future<bool> enabled(DayList list) async =>
-      (await SharedPreferences.getInstance()).getBool('on_${list.name}') ??
+  Future<bool> enabled(CheckList list) async =>
+      (await SharedPreferences.getInstance()).getBool('on_${list.id}') ??
       _defaultOn(list);
 
-  Future<void> set(DayList list, {TimeOfDay? time, bool? enabled}) async {
+  Future<void> set(CheckList list, {TimeOfDay? time, bool? enabled}) async {
     final p = await SharedPreferences.getInstance();
     if (time != null) {
-      await p.setInt('time_${list.name}', time.hour * 60 + time.minute);
+      await p.setInt('time_${list.id}', time.hour * 60 + time.minute);
     }
-    if (enabled != null) await p.setBool('on_${list.name}', enabled);
+    if (enabled != null) await p.setBool('on_${list.id}', enabled);
     if (_ready) await _schedule(list);
   }
 
-  Future<void> _schedule(DayList list) async {
-    await _plugin.cancel(id: list.index);
+  Future<void> _schedule(CheckList list) async {
+    await _plugin.cancel(id: CheckList.builtIn.indexOf(list));
     if (!await enabled(list)) return;
     final t = await time(list);
     final now = tz.TZDateTime.now(tz.local);
@@ -108,7 +108,7 @@ class Reminders {
       );
     }
     await _plugin.zonedSchedule(
-      id: list.index,
+      id: CheckList.builtIn.indexOf(list),
       title: '${list.title} list',
       body: 'Tap to open it',
       scheduledDate: when,
@@ -124,7 +124,7 @@ class Reminders {
       ),
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       matchDateTimeComponents: DateTimeComponents.time,
-      payload: list.name,
+      payload: list.id,
     );
   }
 }

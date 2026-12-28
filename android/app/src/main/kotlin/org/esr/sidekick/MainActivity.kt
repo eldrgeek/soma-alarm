@@ -14,6 +14,10 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.esr.sidekick/open")
             .setMethodCallHandler { call, result ->
+                if (call.method == "version") {
+                    result.success(packageManager.getPackageInfo(packageName, 0).versionName)
+                    return@setMethodCallHandler
+                }
                 val intent = when (call.method) {
                     "calendar" -> Intent(
                         Intent.ACTION_VIEW,
@@ -26,6 +30,10 @@ class MainActivity : FlutterActivity() {
                     "imUp" -> Intent(
                         Intent.ACTION_VIEW,
                         Uri.parse("https://wa.me/?text=" + Uri.encode("I'm up"))
+                    )
+                    "update" -> Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/eldrgeek/soma-alarm/releases/latest/download/pulse.apk")
                     )
                     else -> null
                 }

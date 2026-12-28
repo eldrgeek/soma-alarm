@@ -15,15 +15,15 @@ void main() {
     now = DateTime(2026, 1, 10, 7);
   });
 
-  List<String> labels(ListStore s, DayList l) => [
+  List<String> labels(ListStore s, CheckList l) => [
     for (final i in s.items(l)) i.label,
   ];
 
   group('parse', () {
     test('splits on headings and keeps order', () {
       expect(ListStore.parse(_text).lists, {
-        DayList.am: ['Water plants', 'Feed cat'],
-        DayList.pm: ['Lock door', 'Feed cat'],
+        CheckList.am: ['Water plants', 'Feed cat'],
+        CheckList.pm: ['Lock door', 'Feed cat'],
       });
     });
 
@@ -33,8 +33,8 @@ void main() {
           '```\r\nAm list:\r\n- One\r\n* Two\r\n## PM\r\n• Three\r\n```',
         ).lists,
         {
-          DayList.am: ['One', 'Two'],
-          DayList.pm: ['Three'],
+          CheckList.am: ['One', 'Two'],
+          CheckList.pm: ['Three'],
         },
       );
     });
@@ -49,59 +49,59 @@ void main() {
     final s = await load();
     expect(s.isEmpty, isTrue);
     expect(await s.importText(_text), 4);
-    await s.toggle(s.items(DayList.am).first);
+    await s.toggle(s.items(CheckList.am).first);
 
     final again = await load();
-    expect(labels(again, DayList.pm), ['Lock door', 'Feed cat']);
-    expect(again.tickedAt(again.items(DayList.am).first), now);
-    expect(again.doneCount(DayList.am), 1);
+    expect(labels(again, CheckList.pm), ['Lock door', 'Feed cat']);
+    expect(again.tickedAt(again.items(CheckList.am).first), now);
+    expect(again.doneCount(CheckList.am), 1);
   });
 
   test('the same label in both lists ticks separately', () async {
     final s = await load();
     await s.importText(_text);
-    await s.toggle(s.items(DayList.am)[1]);
-    expect(s.doneCount(DayList.am), 1);
-    expect(s.doneCount(DayList.pm), 0);
+    await s.toggle(s.items(CheckList.am)[1]);
+    expect(s.doneCount(CheckList.am), 1);
+    expect(s.doneCount(CheckList.pm), 0);
   });
 
   test('ticks last past midnight and clear at 4 AM', () async {
     now = DateTime(2026, 1, 31, 23, 30);
     final s = await load();
     await s.importText(_text);
-    await s.toggle(s.items(DayList.pm).first);
+    await s.toggle(s.items(CheckList.pm).first);
 
     now = DateTime(2026, 2, 1, 3, 59);
     s.refreshDay();
-    expect(s.doneCount(DayList.pm), 1);
-    expect(s.listForNow, DayList.pm);
+    expect(s.doneCount(CheckList.pm), 1);
+    expect(s.listForNow, CheckList.pm);
 
     now = DateTime(2026, 2, 1, 4);
     s.refreshDay();
-    expect(s.doneCount(DayList.pm), 0);
-    expect(s.listForNow, DayList.am);
+    expect(s.doneCount(CheckList.pm), 0);
+    expect(s.listForNow, CheckList.am);
   });
 
   test('ticking on a new day drops yesterday\'s ticks', () async {
     final s = await load();
     await s.importText(_text);
-    await s.toggle(s.items(DayList.am).first);
+    await s.toggle(s.items(CheckList.am).first);
     now = DateTime(2026, 1, 11, 7);
-    await s.toggle(s.items(DayList.am)[1]);
-    expect(s.doneCount(DayList.am), 1);
-    expect(s.tickedAt(s.items(DayList.am).first), isNull);
+    await s.toggle(s.items(CheckList.am)[1]);
+    expect(s.doneCount(CheckList.am), 1);
+    expect(s.tickedAt(s.items(CheckList.am).first), isNull);
   });
 
   test('import leaves a missing list alone and keeps ticks', () async {
     final s = await load();
     await s.importText(_text);
-    await s.toggle(s.items(DayList.am)[1]);
+    await s.toggle(s.items(CheckList.am)[1]);
     await s.importText('AM\nFeed cat\nStretch');
-    expect(labels(s, DayList.am), ['Feed cat', 'Stretch']);
-    expect(labels(s, DayList.pm), ['Lock door', 'Feed cat']);
-    expect(s.doneCount(DayList.am), 1);
+    expect(labels(s, CheckList.am), ['Feed cat', 'Stretch']);
+    expect(labels(s, CheckList.pm), ['Lock door', 'Feed cat']);
+    expect(s.doneCount(CheckList.am), 1);
     expect(await s.importText('nothing here'), 0);
-    expect(labels(s, DayList.am), ['Feed cat', 'Stretch']);
+    expect(labels(s, CheckList.am), ['Feed cat', 'Stretch']);
   });
 
   test('export reads back the same', () async {
@@ -113,16 +113,16 @@ void main() {
   test('edits: add, rename, move, remove, undo', () async {
     final s = await load();
     await s.importText(_text);
-    await s.add(DayList.am, ' Stretch ');
-    await s.add(DayList.am, '  ');
-    await s.rename(DayList.am, s.items(DayList.am).first, 'Water herbs');
-    await s.move(DayList.am, 2, 0);
-    expect(labels(s, DayList.am), ['Stretch', 'Water herbs', 'Feed cat']);
-    final item = s.items(DayList.am)[1];
-    final at = await s.remove(DayList.am, item);
-    expect(labels(s, DayList.am), ['Stretch', 'Feed cat']);
-    await s.insert(DayList.am, at, item);
-    expect(labels(await load(), DayList.am), [
+    await s.add(CheckList.am, ' Stretch ');
+    await s.add(CheckList.am, '  ');
+    await s.rename(CheckList.am, s.items(CheckList.am).first, 'Water herbs');
+    await s.move(CheckList.am, 2, 0);
+    expect(labels(s, CheckList.am), ['Stretch', 'Water herbs', 'Feed cat']);
+    final item = s.items(CheckList.am)[1];
+    final at = await s.remove(CheckList.am, item);
+    expect(labels(s, CheckList.am), ['Stretch', 'Feed cat']);
+    await s.insert(CheckList.am, at, item);
+    expect(labels(await load(), CheckList.am), [
       'Stretch',
       'Water herbs',
       'Feed cat',
@@ -205,19 +205,63 @@ void main() {
       await s.importText('PEOPLE\nBob, weekly');
       expect(s.people.single.everyDays, 7);
       expect(s.contactedToday(s.people.single), isTrue);
-      expect(labels(s, DayList.am), ['Stretch']);
+      expect(labels(s, CheckList.am), ['Stretch']);
     });
+  });
+
+  test('own lists keep ticks overnight unless they are daily', () async {
+    final s = await load();
+    await s.importText(
+      'AM\nStretch\nLIST: Trip to Rome\nPassport\nDaily list: Exercise\nPlank',
+    );
+    final [trip, exercise] = s.ownLists;
+    expect((trip.title, trip.daily), ('Trip to Rome', false));
+    expect((exercise.title, exercise.daily), ('Exercise', true));
+    for (final l in [CheckList.am, trip, exercise]) {
+      await s.toggle(s.items(l).single);
+    }
+    now = now.add(const Duration(days: 1));
+    final next = await load();
+    expect(next.doneCount(CheckList.am), 0);
+    expect(next.doneCount(trip), 1);
+    expect(next.doneCount(exercise), 0);
+    expect(labels(next, trip), ['Passport']);
+  });
+
+  test('own lists come back from a copy, and match by title', () async {
+    final s = await load();
+    final trip = await s.addList('Trip');
+    await s.add(trip, 'Passport');
+    final copy = s.exportText();
+    expect(await s.importText(copy.replaceFirst('Trip', 'TRIP')), 1);
+    expect(s.ownLists, [trip]);
+
+    SharedPreferences.setMockInitialValues({});
+    final fresh = await load();
+    await fresh.importText(copy);
+    expect(labels(fresh, fresh.ownLists.single), ['Passport']);
+  });
+
+  test('a new item never takes over a deleted one\'s tick', () async {
+    final s = await load();
+    final trip = await s.addList('Trip');
+    await s.add(trip, 'Passport');
+    await s.toggle(s.items(trip).single);
+    await s.remove(trip, s.items(trip).single);
+    final again = await load();
+    await again.add(trip, 'Tickets');
+    expect(again.doneCount(trip), 0);
   });
 
   test('the wake-up list comes first until it is finished', () async {
     final s = await load();
     await s.importText('Wake up list\nOpen curtains\n$_text');
-    expect(s.listForNow, DayList.wake);
-    await s.toggle(s.items(DayList.wake).single);
-    expect(s.listForNow, DayList.am);
+    expect(s.listForNow, CheckList.wake);
+    await s.toggle(s.items(CheckList.wake).single);
+    expect(s.listForNow, CheckList.am);
     now = DateTime(2026, 1, 11, 11);
     s.refreshDay();
-    expect(s.listForNow, DayList.am);
+    expect(s.listForNow, CheckList.am);
   });
 
   test('shortcuts follow the words in the label', () {

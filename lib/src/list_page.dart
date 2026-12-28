@@ -5,26 +5,40 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import 'list_store.dart';
+import 'own_lists_view.dart';
 import 'people_view.dart';
 import 'reminders.dart';
 import 'settings_page.dart';
 import 'shortcuts.dart';
+import 'updates.dart';
+
+enum _Tab { checklist, people, lists }
+
+enum _ListAction { clear, change, delete }
 
 class ListPage extends StatefulWidget {
-  const ListPage({super.key, required this.store, this.reminders});
+  const ListPage({
+    super.key,
+    required this.store,
+    this.reminders,
+    this.updates,
+  });
 
   final ListStore store;
   final Reminders? reminders;
+  final Updates? updates;
 
   @override
   State<ListPage> createState() => _ListPageState();
 }
 
 class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
-  late DayList _list = widget.store.listForNow;
-  bool _people = false;
+  late CheckList _list = widget.store.listForNow;
+  _Tab _tab = _Tab.checklist;
   bool _editing = false;
   DateTime? _leftAt;
+  DateTime? _checkedAt;
+  String? _update;
 
   ListStore get _store => widget.store;
 
@@ -33,6 +47,7 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_startReminders());
+    unawaited(_checkForUpdate());
   }
 
   Future<void> _startReminders() async {
@@ -41,6 +56,29 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
     } catch (e) {
       debugPrint('Pulse: reminders failed to start: $e');
       if (mounted) _say('Reminders could not be set. The lists still work.');
+    }
+  }
+
+  /// At most once a day. Being offline is not worth a message.
+  Future<void> _checkForUpdate() async {
+    final last = _checkedAt;
+    if (widget.updates == null ||
+        last != null &&
+            DateTime.now().difference(last) < const Duration(days: 1)) {
+      return;
+    }
+    try {
+      final version = await widget.updates!.available();
+      _checkedAt = DateTime.now();
+      if (mounted) setState(() => _update = version);
+    } catch (e) {
+      debugPrint('Pulse: update check failed: $e');
+    }
+  }
+
+  Future<void> _download() async {
+    if (!await widget.updates!.download() && mounted) {
+      _say('Could not open the browser.');
     }
   }
 
@@ -55,6 +93,7 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused) _leftAt = DateTime.now();
     if (state != AppLifecycleState.resumed) return;
     _store.refreshDay();
+    unawaited(_checkForUpdate());
     // After a real absence, show the list for this time of day. A quick trip
     // to another app comes back to the same place.
     final left = _leftAt;
@@ -64,19 +103,55 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
     }
   }
 
-  void _show(DayList list) {
+  void _show(CheckList list) {
     if (!mounted) return;
     setState(() {
       _list = list;
-      _people = false;
+      _tab = _Tab.checklist;
       _editing = false;
     });
   }
 
-  void _showPeople() => setState(() {
-    _people = true;
+  void _showTab(_Tab tab) => setState(() {
+    _tab = tab;
     _editing = false;
   });
+
+  bool get _inOwnList => _tab == _Tab.checklist && !_list.isBuiltIn;
+
+  Future<void> _add() async {
+    switch (_tab) {
+      case _Tab.checklist:
+        await _editLabel();
+      case _Tab.people:
+        await editPerson(context, _store);
+      case _Tab.lists:
+        final made = await askForList(context);
+        if (made == null) return;
+        _show(await _store.addList(made.title, daily: made.daily));
+    }
+  }
+
+  Future<void> _listMenu(_ListAction action) async {
+    final list = _list;
+    switch (action) {
+      case _ListAction.change:
+        final made = await askForList(context, list: list);
+        if (made == null) return;
+        final changed = await _store.changeList(
+          list,
+          title: made.title,
+          daily: made.daily,
+        );
+        if (mounted) setState(() => _list = changed);
+      case _ListAction.clear:
+        await _store.clearTicks(list);
+      case _ListAction.delete:
+        if (!await confirmDelete(context, list) || !mounted) return;
+        _showTab(_Tab.lists);
+        await _store.deleteList(list);
+    }
+  }
 
   void _say(String text, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
@@ -124,89 +199,129 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _store,
-    builder: (context, _) => Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _store.isEmpty
-              ? 'Pulse'
-              : _people
-              ? 'People'
-              : _list.title,
-        ),
-        actions: [
-          if (!_store.isEmpty)
+    // The phone's back gesture leaves one of Mike's own lists for My lists.
+    builder: (context, _) => PopScope(
+      canPop: !_inOwnList,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _showTab(_Tab.lists);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: _inOwnList
+              ? BackButton(onPressed: () => _showTab(_Tab.lists))
+              : null,
+          title: Text(switch (_tab) {
+            _Tab.checklist => _list.title,
+            _Tab.people => 'People',
+            _Tab.lists => 'My lists',
+          }),
+          actions: [
+            if (_update != null)
+              TextButton(onPressed: _download, child: const Text('Update')),
             IconButton(
-              icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
-              tooltip: _editing ? 'Done editing' : 'Edit list',
-              onPressed: () => setState(() => _editing = !_editing),
-            ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: 'Settings',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) =>
-                    SettingsPage(store: _store, reminders: widget.reminders),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: _store.isEmpty
-            ? _Empty(onPaste: _paste)
-            : _people
-            ? PeopleView(store: _store, editing: _editing)
-            : _editing
-            ? _buildEditor()
-            : _buildChecklist(),
-      ),
-      floatingActionButton: _editing
-          ? FloatingActionButton.extended(
-              onPressed: () =>
-                  _people ? editPerson(context, _store) : _editLabel(),
               icon: const Icon(Icons.add),
-              label: Text(_people ? 'Add person' : 'Add item'),
-            )
-          : null,
-      bottomNavigationBar: _store.isEmpty
-          ? null
-          : NavigationBar(
-              selectedIndex: _people ? DayList.values.length : _list.index,
-              onDestinationSelected: (i) => i < DayList.values.length
-                  ? _show(DayList.values[i])
-                  : _showPeople(),
-              destinations: [
-                for (final l in DayList.values)
-                  NavigationDestination(
-                    icon: Icon(switch (l) {
-                      DayList.wake => Icons.alarm,
-                      DayList.am => Icons.wb_sunny_outlined,
-                      DayList.pm => Icons.nightlight_outlined,
-                    }),
-                    label: l.title,
-                  ),
-                NavigationDestination(
-                  icon: Badge.count(
-                    count: _store.dueCount,
-                    isLabelVisible: _store.dueCount > 0,
-                    child: const Icon(Icons.people_outline),
-                  ),
-                  label: 'People',
-                ),
-              ],
+              tooltip: switch (_tab) {
+                _Tab.checklist => 'Add item',
+                _Tab.people => 'Add person',
+                _Tab.lists => 'New list',
+              },
+              onPressed: _add,
             ),
+            if (_tab != _Tab.lists)
+              IconButton(
+                icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
+                tooltip: _editing ? 'Done editing' : 'Edit list',
+                onPressed: () => setState(() => _editing = !_editing),
+              ),
+            if (_inOwnList)
+              PopupMenuButton<_ListAction>(
+                tooltip: 'More',
+                onSelected: _listMenu,
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: _ListAction.clear,
+                    child: Text('Clear ticks'),
+                  ),
+                  PopupMenuItem(
+                    value: _ListAction.change,
+                    child: Text('Change list'),
+                  ),
+                  PopupMenuItem(
+                    value: _ListAction.delete,
+                    child: Text('Delete list'),
+                  ),
+                ],
+              )
+            else
+              IconButton(
+                icon: const Icon(Icons.settings_outlined),
+                tooltip: 'Settings',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SettingsPage(
+                      store: _store,
+                      reminders: widget.reminders,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        body: SafeArea(
+          child: switch (_tab) {
+            _Tab.people => PeopleView(store: _store, editing: _editing),
+            _Tab.lists => OwnListsView(store: _store, onOpen: _show),
+            _Tab.checklist when _store.isEmpty => _Empty(onPaste: _paste),
+            _Tab.checklist when _editing => _buildEditor(),
+            _Tab.checklist => _buildChecklist(),
+          },
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: switch (_tab) {
+            _Tab.checklist when _list.isBuiltIn => CheckList.builtIn.indexOf(
+              _list,
+            ),
+            _Tab.people => 3,
+            _ => 4,
+          },
+          onDestinationSelected: (i) => switch (i) {
+            3 => _showTab(_Tab.people),
+            4 => _showTab(_Tab.lists),
+            _ => _show(CheckList.builtIn[i]),
+          },
+          destinations: [
+            for (final (l, icon) in const [
+              (CheckList.wake, Icons.alarm),
+              (CheckList.am, Icons.wb_sunny_outlined),
+              (CheckList.pm, Icons.nightlight_outlined),
+            ])
+              NavigationDestination(icon: Icon(icon), label: l.title),
+            NavigationDestination(
+              icon: Badge.count(
+                count: _store.dueCount,
+                isLabelVisible: _store.dueCount > 0,
+                child: const Icon(Icons.people_outline),
+              ),
+              label: 'People',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.checklist),
+              label: 'My lists',
+            ),
+          ],
+        ),
+      ),
     ),
   );
 
   /// Where a finished list leads, so the next thing is one tap away.
   Widget? _next() => switch (_list) {
-    DayList.wake => FilledButton(
-      onPressed: () => _show(DayList.am),
+    CheckList.wake => FilledButton(
+      onPressed: () => _show(CheckList.am),
       child: const Text('Go to Morning'),
     ),
-    DayList.am when _store.dueCount > 0 => FilledButton(
-      onPressed: _showPeople,
+    CheckList.am when _store.dueCount > 0 => FilledButton(
+      onPressed: () => _showTab(_Tab.people),
       child: const Text('Go to People'),
     ),
     _ => null,
@@ -228,7 +343,7 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
             children: [
               Text(
                 items.isEmpty
-                    ? 'Nothing on this list yet. Tap the pencil to add to it.'
+                    ? 'Nothing on this list yet. Tap + to add to it.'
                     : done == items.length
                     ? 'All done.'
                     : '$done of ${items.length} done',
@@ -240,7 +355,7 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
         ),
         Expanded(
           child: ListView.builder(
-            key: PageStorageKey(_list),
+            key: PageStorageKey(_list.id),
             itemCount: items.length,
             itemBuilder: (_, i) => _ItemRow(
               item: items[i],
@@ -370,7 +485,7 @@ class _Empty extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Copy your lists, then tap the button.',
+            'Copy your lists, then tap the button. Or tap + to start by hand.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 22),
           ),

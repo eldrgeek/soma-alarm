@@ -10,6 +10,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -47,3 +49,17 @@ jobs:
           name: pulse-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      # Only a build signed with the permanent key can install over the last one.
+      - name: Publish the update
+        if: github.event_name == 'push' && env.PULSE_KEYSTORE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version: \(.*\)+.*/\1/p' pubspec.yaml)
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already published."
+            exit 0
+          fi
+          cp build/app/outputs/flutter-apk/app-release.apk pulse.apk
+          gh release create "v$VERSION" pulse.apk --target "$GITHUB_SHA" --title "Pulse $VERSION" --notes "Install over the version you have. Your lists are kept."

@@ -15,8 +15,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  final _times = <DayList, TimeOfDay>{};
-  final _on = <DayList, bool>{};
+  final _times = <CheckList, TimeOfDay>{};
+  final _on = <CheckList, bool>{};
 
   @override
   void initState() {
@@ -27,14 +27,14 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _load() async {
     final r = widget.reminders;
     if (r == null) return;
-    for (final l in DayList.values) {
+    for (final l in CheckList.builtIn) {
       _times[l] = await r.time(l);
       _on[l] = await r.enabled(l);
     }
     if (mounted) setState(() {});
   }
 
-  Future<void> _pickTime(DayList list) async {
+  Future<void> _pickTime(CheckList list) async {
     final picked = await showTimePicker(
       context: context,
       initialTime: _times[list]!,
@@ -70,6 +70,8 @@ class _SettingsPageState extends State<SettingsPage> {
             for (final e in found.lists.entries)
               '${e.key.title}: ${widget.store.items(e.key).length} items now, '
                   '${e.value.length} in the copied text.',
+            for (final e in found.own.entries)
+              '${e.key}: ${e.value.items.length} in the copied text.',
             if (found.people.isNotEmpty)
               'People: ${widget.store.people.length} now, '
                   '${found.people.length} in the copied text.',

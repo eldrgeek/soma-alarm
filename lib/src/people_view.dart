@@ -26,7 +26,7 @@ class PeopleView extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Text(
-            'No one here yet. Tap the pencil, then Add person.',
+            'No one here yet. Tap + to add someone.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 22),
           ),

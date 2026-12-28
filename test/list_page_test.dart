@@ -4,6 +4,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sidekick/src/app.dart';
 import 'package:sidekick/src/list_store.dart';
+import 'package:sidekick/src/updates.dart';
+
+class _FakeUpdates extends Updates {
+  _FakeUpdates(this.version);
+  final String? version;
+  int downloads = 0;
+
+  @override
+  Future<String?> available() async => version ?? (throw Exception('offline'));
+
+  @override
+  Future<bool> download() async {
+    downloads++;
+    return true;
+  }
+}
 
 void main() {
   late String clipboard;
@@ -84,7 +100,7 @@ void main() {
     await tester.tap(find.byTooltip('Open calendar'));
     await tester.pumpAndSettle();
     expect(opened, ['calendar']);
-    expect(store.doneCount(DayList.am), 0);
+    expect(store.doneCount(CheckList.am), 0);
     expect(find.text('Could not open that app.'), findsOneWidget);
   });
 
@@ -102,14 +118,14 @@ void main() {
     expect(find.text('Water plants'), findsNothing);
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
-    expect(store.items(DayList.am).first.label, 'Water plants');
+    expect(store.items(CheckList.am).first.label, 'Water plants');
 
-    await tester.tap(find.text('Add item'));
+    await tester.tap(find.byTooltip('Add item'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Stretch');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(store.items(DayList.am).last.label, 'Stretch');
+    expect(store.items(CheckList.am).last.label, 'Stretch');
 
     await tester.tap(find.text('Stretch'));
     await tester.pumpAndSettle();
@@ -129,7 +145,7 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
     expect(
-      [for (final i in store.items(DayList.am)) i.label],
+      [for (final i in store.items(CheckList.am)) i.label],
       ['Check calendar', 'Water plants', 'Long stretch'],
     );
   });
@@ -152,14 +168,14 @@ void main() {
     expect(find.textContaining('1 items now, 2 in'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(store.items(DayList.pm), hasLength(1));
+    expect(store.items(CheckList.pm), hasLength(1));
 
     await tester.tap(find.text('Paste my lists'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Replace'));
     await tester.pumpAndSettle();
-    expect(store.items(DayList.pm), hasLength(2));
-    expect(store.items(DayList.am), hasLength(2));
+    expect(store.items(CheckList.pm), hasLength(2));
+    expect(store.items(CheckList.am), hasLength(2));
   });
 
   testWidgets('a finished wake-up list leads on to Morning', (tester) async {
@@ -191,7 +207,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Edit list'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add person'));
+    await tester.tap(find.byTooltip('Add person'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Cy');
     await tester.tap(find.text('every day'));
@@ -218,6 +234,79 @@ void main() {
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     expect(store.people, hasLength(3));
+  });
+
+  testWidgets('own lists: make, fill, clear, change and delete', (
+    tester,
+  ) async {
+    final store = await open(tester);
+    await tester.tap(find.text('My lists'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('New list'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Groceries');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Add item'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Apples');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apples'));
+    await tester.pumpAndSettle();
+    expect(find.text('All done.'), findsOneWidget);
+
+    Future<void> menu(String item) async {
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    await menu('Clear ticks');
+    expect(find.text('0 of 1 done'), findsOneWidget);
+    await menu('Change list');
+    await tester.enterText(find.byType(TextField), 'Food');
+    await tester.tap(find.byType(Switch));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(store.ownLists.single.title, 'Food');
+    expect(store.ownLists.single.daily, isTrue);
+    expect(find.text('Apples'), findsOneWidget);
+
+    // The phone's back gesture goes to My lists, not out of the app.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Food'));
+    await tester.pumpAndSettle();
+    await menu('Delete list');
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(store.ownLists, isEmpty);
+    expect(find.textContaining('Tap + to make a list'), findsOneWidget);
+  });
+
+  testWidgets('offers an update only when there is one', (tester) async {
+    final store = await ListStore.load();
+    final offline = _FakeUpdates(null);
+    await tester.pumpWidget(PulseApp(store: store, updates: offline));
+    await tester.pumpAndSettle();
+    expect(find.text('Update'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    final updates = _FakeUpdates('9.0.0');
+    await tester.pumpWidget(PulseApp(store: store, updates: updates));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Update'));
+    expect(updates.downloads, 1);
+  });
+
+  test('versions compare by number, not by text', () {
+    expect(Updates.isNewer('1.10.0', '1.9.2'), isTrue);
+    expect(Updates.isNewer('1.2.0', '1.2.0'), isFalse);
+    expect(Updates.isNewer('1.1.9', '1.2.0'), isFalse);
+    expect(Updates.isNewer('2.0', '1.9.9'), isTrue);
   });
 
   testWidgets('fits a narrow phone with very large text', (tester) async {
