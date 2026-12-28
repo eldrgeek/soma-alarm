@@ -1,20 +1,35 @@
 # Pulse (Android)
 
-A morning checklist and an evening checklist. That is the whole app.
+Three daily checklists (Wake up, Morning, Evening) and the people to keep in
+touch with.
 
-- Opens on the list for the time of day: morning until 3 PM, evening after.
+**Checklists**
+
+- Opens on the list for the time of day: Wake up until it is finished or it is
+  10 AM, then Morning, then Evening from 3 PM.
 - Tap a line to tick it. The time you ticked it shows beside it.
 - Ticks clear at 4 AM, so an evening list finished after midnight still counts.
-- One ordinary notification a day for each list (6:00 AM and 8:30 PM to start).
-  It is never an alarm. Change the time or turn it off in Settings.
-- The pencil lets you add, rename, reorder and remove items.
 - An item that mentions "calendar", "alarm" or "I'm up" gets a button that opens
   the calendar, the clock's alarms, or a WhatsApp message to send.
+
+**People**
+
+- Each person has a frequency and, if it is more than a quick hello, a length of
+  time to set aside. The page shows who is due today and who can wait.
+- Tap a name when you have been in touch. The next date counts from then.
+- The number on the People tab is how many are due.
+
+**Everywhere**
+
+- The pencil lets you add, change and remove. Checklists can be reordered.
+- At most one ordinary notification a day for each checklist: Wake up at 6:00 AM
+  and Evening at 8:30 PM. Morning's is off to start. They are never alarms.
+  Settings has the times.
 
 ## Loading the lists
 
 This repository and its CI builds are public, so **no list content ships in the
-app. Keep it that way: do not add real items to the code or the tests.** Copy
+app. Keep it that way: do not add real items or names to the code or the tests.** Copy
 text in this form, then tap **Paste my lists**:
 
 ```
@@ -24,7 +39,15 @@ Second morning item
 
 PM
 First evening item
+
+PEOPLE
+First person
+Second person, weekly, 30 min
+Third person, every 2 months, 1 hour
 ```
+
+`WAKE UP` starts the wake-up list. A section that is left out is not changed. A
+person with no frequency is a daily hello.
 
 Settings has **Copy my lists** (a backup in the same form) and **Paste my
 lists** (replaces them). Everything stays on the phone. The app has no internet
@@ -40,18 +63,23 @@ flutter build apk --release
 ```
 
 CI does the same on every pull request and push to `main`, and uploads the APK
-as `pulse-release-apk`. Release builds are signed with the building machine's
-debug key, and each CI run has a different one. Android will not install a build
-over one signed with another key, so copy the lists, uninstall, install, paste.
+as `pulse-release-apk`.
+
+Android installs an update only over a build signed with the same key. CI signs
+with a permanent key when the repository has the secrets `PULSE_KEYSTORE_BASE64`
+and `PULSE_KEYSTORE_PASSWORD` (key alias `pulse`). Without them each run uses a
+new debug key, and an update means: copy the lists, uninstall, install, paste.
 
 ## Layout
 
 ```
 lib/main.dart
-lib/src/list_store.dart     lists, ticks, day rollover, import and export
-lib/src/list_page.dart      the checklist and the editor
+lib/src/list_store.dart     lists, ticks, people, day rollover, import, export
+lib/src/person.dart         one person: frequency, length, last contact
+lib/src/list_page.dart      the checklists, their editor and the navigation
+lib/src/people_view.dart    the People page
 lib/src/settings_page.dart  reminder times, copy and paste
-lib/src/reminders.dart      the two daily notifications
+lib/src/reminders.dart      the daily notifications
 lib/src/shortcuts.dart      calendar, alarms and "I'm up" buttons
 server/                     old alarm webhook for the VPS; the app no longer calls it
 ```

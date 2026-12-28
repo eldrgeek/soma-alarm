@@ -50,7 +50,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: widget.store.exportText()));
-    if (mounted) _say('Both lists copied.');
+    if (mounted) _say('All your lists copied.');
   }
 
   Future<void> _paste() async {
@@ -58,7 +58,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final found = ListStore.parse(data?.text ?? '');
     if (!mounted) return;
     if (found.isEmpty) {
-      _say('No lists found. Copy text with an AM line and a PM line first.');
+      _say('No lists found. Copy the block of text with your lists first.');
       return;
     }
     final ok = await showDialog<bool>(
@@ -67,9 +67,12 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('Replace your lists?'),
         content: Text(
           [
-            for (final e in found.entries)
+            for (final e in found.lists.entries)
               '${e.key.title}: ${widget.store.items(e.key).length} items now, '
                   '${e.value.length} in the copied text.',
+            if (found.people.isNotEmpty)
+              'People: ${widget.store.people.length} now, '
+                  '${found.people.length} in the copied text.',
           ].join('\n'),
         ),
         actions: [

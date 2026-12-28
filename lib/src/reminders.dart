@@ -7,7 +7,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'list_store.dart';
 
-/// One ordinary notification a day for each list. Never an alarm: no alarm
+/// At most one ordinary notification a day for each list. Never an alarm: no alarm
 /// sound, no full screen, no repeat until tomorrow.
 class Reminders {
   static const _channel = 'daily_lists';
@@ -54,9 +54,14 @@ class Reminders {
   }
 
   static TimeOfDay _default(DayList list) => switch (list) {
-    DayList.am => const TimeOfDay(hour: 6, minute: 0),
+    DayList.wake => const TimeOfDay(hour: 6, minute: 0),
+    DayList.am => const TimeOfDay(hour: 6, minute: 30),
     DayList.pm => const TimeOfDay(hour: 20, minute: 30),
   };
+
+  /// The morning list starts off: finishing the wake-up list leads to it, and
+  /// a second notification half an hour after the first is one to ignore.
+  static bool _defaultOn(DayList list) => list != DayList.am;
 
   Future<TimeOfDay> time(DayList list) async {
     final minutes = (await SharedPreferences.getInstance()).getInt(
@@ -68,7 +73,7 @@ class Reminders {
 
   Future<bool> enabled(DayList list) async =>
       (await SharedPreferences.getInstance()).getBool('on_${list.name}') ??
-      true;
+      _defaultOn(list);
 
   Future<void> set(DayList list, {TimeOfDay? time, bool? enabled}) async {
     final p = await SharedPreferences.getInstance();

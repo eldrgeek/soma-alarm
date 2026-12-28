@@ -162,6 +162,64 @@ void main() {
     expect(store.items(DayList.am), hasLength(2));
   });
 
+  testWidgets('a finished wake-up list leads on to Morning', (tester) async {
+    final store = await open(tester);
+    await store.importText('WAKE UP\nOpen curtains\nAM\nStretch');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.alarm));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open curtains'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Go to Morning'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stretch'), findsOneWidget);
+  });
+
+  testWidgets('people: tick, add, change and remove', (tester) async {
+    final store = await open(tester);
+    await store.importText('PEOPLE\nAnn\nBob, weekly, 30 min');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('People'));
+    await tester.pumpAndSettle();
+    expect(find.text('Say hello today'), findsOneWidget);
+    expect(find.text('Time to catch up'), findsOneWidget);
+    expect(find.text('Every week · 30 min'), findsOneWidget);
+
+    await tester.tap(find.text('Bob'));
+    await tester.pumpAndSettle();
+    expect(store.dueCount, 1);
+
+    await tester.tap(find.byTooltip('Edit list'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add person'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Cy');
+    await tester.tap(find.text('every day'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('every month').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(store.people.last.name, 'Cy');
+    expect(store.people.last.everyDays, 30);
+
+    await tester.tap(find.text('Bob'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Bobby');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final bobby = store.people.firstWhere((p) => p.name == 'Bobby');
+    expect((bobby.everyDays, bobby.minutes), (7, 30));
+    expect(store.contactedToday(bobby), isTrue);
+
+    await tester.tap(find.byTooltip('Remove').first);
+    await tester.pumpAndSettle();
+    expect(store.people, hasLength(2));
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(store.people, hasLength(3));
+  });
+
   testWidgets('fits a narrow phone with very large text', (tester) async {
     tester.view.physicalSize = const Size(360, 700);
     tester.view.devicePixelRatio = 1;
@@ -169,7 +227,12 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final store = await open(tester);
-    await store.importText('AM\nCheck the calendar and set some alarms');
+    await store.importText(
+      'AM\nCheck the calendar and set some alarms\nPEOPLE\nBartholomew, weekly, 30 min',
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(Icons.people_outline));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });

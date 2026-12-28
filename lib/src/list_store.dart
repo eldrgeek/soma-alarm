@@ -3,15 +3,28 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The two lists. [title] is what the screen shows, [heading] is the line that
+import 'person.dart';
+
+/// The checklists. [title] is what the screen shows, [heading] is the line that
 /// starts the list in pasted text.
 enum DayList {
+  wake('Wake up', 'WAKE UP'),
   am('Morning', 'AM'),
   pm('Evening', 'PM');
 
   const DayList(this.title, this.heading);
   final String title;
   final String heading;
+}
+
+/// What pasted text held. Only the sections that were there and not empty.
+class PastedLists {
+  final Map<DayList, List<String>> lists = {};
+  final List<String> people = [];
+
+  bool get isEmpty => lists.isEmpty && people.isEmpty;
+  int get count =>
+      people.length + lists.values.fold(0, (n, items) => n + items.length);
 }
 
 class CheckItem {
@@ -26,7 +39,7 @@ class CheckItem {
       CheckItem(id: j['id'] as int, label: j['label'] as String);
 }
 
-/// Holds both lists and today's ticks, and saves every change on the phone.
+/// Holds the lists, today's ticks and the people, and saves every change on the phone.
 ///
 /// No list content ships with the app: this repository is public and the lists
 /// are personal. They arrive by [importText].
@@ -35,6 +48,8 @@ class ListStore extends ChangeNotifier {
 
   static const _kLists = 'lists_v1';
   static const _kTicks = 'ticks_v1';
+  static const _kPeople = 'people_v1';
+  static const _peopleHeading = 'PEOPLE';
 
   /// A new day starts at 4 AM, so an evening list finished after midnight still
   /// belongs to the evening it started in.
@@ -43,12 +58,16 @@ class ListStore extends ChangeNotifier {
   /// From this hour the app opens on the evening list.
   static const eveningHour = 15;
 
+  /// Until this hour an unfinished wake-up list comes before the morning list.
+  static const wakeEndHour = 10;
+
   final SharedPreferences _prefs;
   final DateTime Function() _now;
 
   final Map<DayList, List<CheckItem>> _lists = {
     for (final l in DayList.values) l: <CheckItem>[],
   };
+  List<Person> _people = [];
   Map<int, DateTime> _ticks = {};
   String _tickDay = '';
   int _nextId = 1;
@@ -84,20 +103,28 @@ class ListStore extends ChangeNotifier {
           int.parse(e.key): DateTime.parse(e.value as String),
       };
     }
+    final people = _prefs.getString(_kPeople);
+    if (people != null) {
+      _people = [
+        for (final p in jsonDecode(people) as List<dynamic>)
+          Person.fromJson(p as Map<String, dynamic>),
+      ];
+      for (final p in _people) {
+        if (p.id >= _nextId) _nextId = p.id + 1;
+      }
+    }
     _rollIfNewDay();
   }
 
-  String _dayKey(DateTime t) {
-    final d = DateTime(
-      t.year,
-      t.month,
-      t.day - (t.hour < dayStartHour ? 1 : 0),
-    );
-    return '${d.year}-${d.month}-${d.day}';
-  }
+  /// The day [t] belongs to, in UTC so that counting days between two of them
+  /// is not thrown off by daylight saving.
+  static DateTime _day(DateTime t) =>
+      DateTime.utc(t.year, t.month, t.day - (t.hour < dayStartHour ? 1 : 0));
+
+  static String _date(DateTime day) => day.toIso8601String().substring(0, 10);
 
   bool _rollIfNewDay() {
-    final today = _dayKey(_now());
+    final today = _date(_day(_now()));
     if (_tickDay == today) return false;
     _tickDay = today;
     _ticks = {};
@@ -111,10 +138,12 @@ class ListStore extends ChangeNotifier {
 
   DayList get listForNow {
     final h = _now().hour;
-    return h >= eveningHour || h < dayStartHour ? DayList.pm : DayList.am;
+    if (h >= eveningHour || h < dayStartHour) return DayList.pm;
+    final wakeLeft = doneCount(DayList.wake) < _lists[DayList.wake]!.length;
+    return h < wakeEndHour && wakeLeft ? DayList.wake : DayList.am;
   }
 
-  bool get isEmpty => _lists.values.every((l) => l.isEmpty);
+  bool get isEmpty => _people.isEmpty && _lists.values.every((l) => l.isEmpty);
 
   List<CheckItem> items(DayList list) => List.unmodifiable(_lists[list]!);
 
@@ -171,36 +200,95 @@ class ListStore extends ChangeNotifier {
     await _saveLists();
   }
 
-  /// Reads text with an "AM" line, the morning items one per line, a "PM" line
-  /// and the evening items. Returns only the lists whose heading it found.
-  static Map<DayList, List<String>> parse(String text) {
-    final found = <DayList, List<String>>{};
-    DayList? current;
+  List<Person> get people => List.unmodifiable(_people);
+
+  /// Days since the last contact, or null if there has been none.
+  int? daysSince(Person p) =>
+      p.last == null ? null : _day(_now()).difference(_day(p.last!)).inDays;
+
+  bool contactedToday(Person p) => daysSince(p) == 0;
+
+  /// Days until it is time to be in touch. Zero or less is due. Someone
+  /// contacted today is counted as they stood before that, so ticking a name
+  /// does not make it jump to another part of the page.
+  int dueIn(Person p) {
+    final from = contactedToday(p) ? p.before : p.last;
+    if (from == null) return 0;
+    return p.everyDays - _day(_now()).difference(_day(from)).inDays;
+  }
+
+  /// People who are due and not yet contacted today.
+  int get dueCount =>
+      _people.where((p) => dueIn(p) <= 0 && !contactedToday(p)).length;
+
+  Future<void> toggleContact(Person person) => _changePerson(
+    person.id,
+    (p) => contactedToday(p)
+        ? p.withContact(p.before, null)
+        : p.withContact(_now(), p.last),
+  );
+
+  /// Adds [person], or replaces the one with the same id. Give a new person
+  /// the id [newId] returns.
+  Future<void> savePerson(Person person) async {
+    final at = _people.indexWhere((p) => p.id == person.id);
+    at < 0 ? _people.add(person) : _people[at] = person;
+    notifyListeners();
+    await _savePeople();
+  }
+
+  int newId() => _nextId++;
+
+  Future<void> removePerson(Person person) async {
+    _people.removeWhere((p) => p.id == person.id);
+    notifyListeners();
+    await _savePeople();
+  }
+
+  Future<void> _changePerson(int id, Person Function(Person) change) async {
+    final at = _people.indexWhere((p) => p.id == id);
+    if (at < 0) return;
+    _people[at] = change(_people[at]);
+    notifyListeners();
+    await _savePeople();
+  }
+
+  /// Reads text in which a line with a list's heading (WAKE UP, AM, PM or
+  /// PEOPLE) starts that list and its items follow, one per line.
+  static PastedLists parse(String text) {
+    final found = PastedLists();
+    final sections = <String, List<String>>{
+      for (final l in DayList.values)
+        l.heading.replaceAll(' ', ''): found.lists[l] = [],
+      _peopleHeading: found.people,
+    };
+    List<String>? current;
     for (final raw in const LineSplitter().convert(text)) {
       final line = raw.trim().replaceFirst(RegExp(r'^[-*•]\s+'), '');
       if (line.isEmpty || line.startsWith('```')) continue;
-      final heading = line.replaceAll(RegExp(r'[#:*\s]'), '').toUpperCase();
-      final match = DayList.values.where(
-        (l) => heading == l.heading || heading == '${l.heading}LIST',
-      );
-      if (match.isNotEmpty) {
-        current = match.first;
-        found[current] = [];
-      } else if (current != null) {
-        found[current]!.add(line);
+      final heading = line
+          .replaceAll(RegExp(r'[#:*\s]'), '')
+          .toUpperCase()
+          .replaceFirst(RegExp(r'LIST$'), '');
+      final section = sections[heading];
+      if (section != null) {
+        current = section;
+      } else {
+        current?.add(line);
       }
     }
-    found.removeWhere((_, items) => items.isEmpty);
+    found.lists.removeWhere((_, items) => items.isEmpty);
     return found;
   }
 
-  /// Replaces each list that [text] contains and leaves the other alone. An
-  /// item whose label is unchanged keeps its tick. Returns the item count, or
+  /// Replaces each list that [text] contains and leaves the others alone. An
+  /// item whose label is unchanged keeps its tick, and a person whose name is
+  /// unchanged keeps their last contact. Returns the number of lines read, or
   /// 0 if nothing was found and nothing changed.
   Future<int> importText(String text) async {
-    final parsed = parse(text);
-    var count = 0;
-    for (final MapEntry(key: list, value: labels) in parsed.entries) {
+    final pasted = parse(text);
+    if (pasted.isEmpty) return 0;
+    for (final MapEntry(key: list, value: labels) in pasted.lists.entries) {
       final old = [..._lists[list]!];
       _lists[list] = [
         for (final label in labels)
@@ -211,18 +299,47 @@ class ListStore extends ChangeNotifier {
                 : CheckItem(id: _nextId++, label: label);
           }(),
       ];
-      count += labels.length;
     }
-    if (count == 0) return 0;
+    if (pasted.people.isNotEmpty) {
+      final old = {for (final p in _people) p.name: p};
+      _people = [
+        for (final line in pasted.people)
+          () {
+            final p = Person.parse(_nextId++, line);
+            final was = old[p.name];
+            return p.last == null && was != null
+                ? p.withContact(was.last, was.before)
+                : p;
+          }(),
+      ];
+    }
     notifyListeners();
     await _saveLists();
-    return count;
+    await _savePeople();
+    return pasted.count;
   }
 
   String exportText() => [
     for (final l in DayList.values)
-      [l.heading, for (final i in _lists[l]!) i.label].join('\n'),
+      if (_lists[l]!.isNotEmpty)
+        [l.heading, for (final i in _lists[l]!) i.label].join('\n'),
+    if (_people.isNotEmpty)
+      [
+        _peopleHeading,
+        for (final p in _people)
+          [
+            p.name,
+            Person.describeDays(p.everyDays),
+            if (p.minutes != null) '${p.minutes} min',
+            if (p.last != null) 'last ${_date(_day(p.last!))}',
+          ].join(', '),
+      ].join('\n'),
   ].join('\n\n');
+
+  Future<void> _savePeople() => _prefs.setString(
+    _kPeople,
+    jsonEncode([for (final p in _people) p.toJson()]),
+  );
 
   Future<void> _saveLists() => _prefs.setString(
     _kLists,

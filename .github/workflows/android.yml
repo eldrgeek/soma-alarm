@@ -28,7 +28,19 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      # Without the secrets this leaves PULSE_KEYSTORE unset and the build is
+      # signed with this machine's debug key.
+      - name: Load the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PULSE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pulse.jks"
+            echo "PULSE_KEYSTORE=$RUNNER_TEMP/pulse.jks" >> "$GITHUB_ENV"
+          fi
       - run: flutter build apk --release
+        env:
+          PULSE_KEYSTORE_PASSWORD: ${{ secrets.PULSE_KEYSTORE_PASSWORD }}
 
       - uses: actions/upload-artifact@v4
         with:

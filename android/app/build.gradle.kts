@@ -31,9 +31,22 @@ android {
         versionName = flutter.versionName
     }
 
+    // Android installs an update only over a build signed with the same key.
+    // CI passes a permanent key this way when the repository has one.
+    val keystore = System.getenv("PULSE_KEYSTORE")
+    if (!keystore.isNullOrEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("PULSE_KEYSTORE_PASSWORD")
+            keyAlias = "pulse"
+            keyPassword = System.getenv("PULSE_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

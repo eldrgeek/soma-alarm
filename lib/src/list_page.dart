@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import 'list_store.dart';
+import 'people_view.dart';
 import 'reminders.dart';
 import 'settings_page.dart';
 import 'shortcuts.dart';
@@ -21,6 +22,7 @@ class ListPage extends StatefulWidget {
 
 class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
   late DayList _list = widget.store.listForNow;
+  bool _people = false;
   bool _editing = false;
   DateTime? _leftAt;
 
@@ -66,9 +68,15 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _list = list;
+      _people = false;
       _editing = false;
     });
   }
+
+  void _showPeople() => setState(() {
+    _people = true;
+    _editing = false;
+  });
 
   void _say(String text, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
@@ -82,7 +90,7 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
     if (!mounted) return;
     _say(
       count == 0
-          ? 'No lists found. Copy text with an AM line and a PM line first.'
+          ? 'No lists found. Copy the block of text with your lists first.'
           : 'Loaded $count items.',
     );
   }
@@ -118,17 +126,13 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
     listenable: _store,
     builder: (context, _) => Scaffold(
       appBar: AppBar(
-        title: _store.isEmpty
-            ? const Text('Pulse')
-            : SegmentedButton<DayList>(
-                showSelectedIcon: false,
-                segments: [
-                  for (final l in DayList.values)
-                    ButtonSegment(value: l, label: Text(l.title)),
-                ],
-                selected: {_list},
-                onSelectionChanged: (s) => _show(s.first),
-              ),
+        title: Text(
+          _store.isEmpty
+              ? 'Pulse'
+              : _people
+              ? 'People'
+              : _list.title,
+        ),
         actions: [
           if (!_store.isEmpty)
             IconButton(
@@ -151,19 +155,62 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
       body: SafeArea(
         child: _store.isEmpty
             ? _Empty(onPaste: _paste)
+            : _people
+            ? PeopleView(store: _store, editing: _editing)
             : _editing
             ? _buildEditor()
             : _buildChecklist(),
       ),
       floatingActionButton: _editing
           ? FloatingActionButton.extended(
-              onPressed: _editLabel,
+              onPressed: () =>
+                  _people ? editPerson(context, _store) : _editLabel(),
               icon: const Icon(Icons.add),
-              label: const Text('Add item'),
+              label: Text(_people ? 'Add person' : 'Add item'),
             )
           : null,
+      bottomNavigationBar: _store.isEmpty
+          ? null
+          : NavigationBar(
+              selectedIndex: _people ? DayList.values.length : _list.index,
+              onDestinationSelected: (i) => i < DayList.values.length
+                  ? _show(DayList.values[i])
+                  : _showPeople(),
+              destinations: [
+                for (final l in DayList.values)
+                  NavigationDestination(
+                    icon: Icon(switch (l) {
+                      DayList.wake => Icons.alarm,
+                      DayList.am => Icons.wb_sunny_outlined,
+                      DayList.pm => Icons.nightlight_outlined,
+                    }),
+                    label: l.title,
+                  ),
+                NavigationDestination(
+                  icon: Badge.count(
+                    count: _store.dueCount,
+                    isLabelVisible: _store.dueCount > 0,
+                    child: const Icon(Icons.people_outline),
+                  ),
+                  label: 'People',
+                ),
+              ],
+            ),
     ),
   );
+
+  /// Where a finished list leads, so the next thing is one tap away.
+  Widget? _next() => switch (_list) {
+    DayList.wake => FilledButton(
+      onPressed: () => _show(DayList.am),
+      child: const Text('Go to Morning'),
+    ),
+    DayList.am when _store.dueCount > 0 => FilledButton(
+      onPressed: _showPeople,
+      child: const Text('Go to People'),
+    ),
+    _ => null,
+  };
 
   Widget _buildChecklist() {
     final items = _store.items(_list);
@@ -175,13 +222,20 @@ class _ListPageState extends State<ListPage> with WidgetsBindingObserver {
         LinearProgressIndicator(value: items.isEmpty ? 0 : done / items.length),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-          child: Text(
-            items.isEmpty
-                ? 'Nothing on this list yet.'
-                : done == items.length
-                ? 'All done.'
-                : '$done of ${items.length} done',
-            style: theme.textTheme.titleMedium,
+          child: Wrap(
+            spacing: 16,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                items.isEmpty
+                    ? 'Nothing on this list yet. Tap the pencil to add to it.'
+                    : done == items.length
+                    ? 'All done.'
+                    : '$done of ${items.length} done',
+                style: theme.textTheme.titleMedium,
+              ),
+              if (items.isNotEmpty && done == items.length) ?_next(),
+            ],
           ),
         ),
         Expanded(

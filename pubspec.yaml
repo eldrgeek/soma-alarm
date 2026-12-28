@@ -1,7 +1,7 @@
 name: sidekick
-description: "Pulse: a morning checklist and an evening checklist."
+description: "Pulse: daily checklists and the people to keep in touch with."
 publish_to: 'none'
-version: 1.0.0+100
+version: 1.1.0+101
 
 environment:
   sdk: ^3.13.0
