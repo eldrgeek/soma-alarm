@@ -10,6 +10,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -21,20 +23,43 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.4"
           cache: true
 
       - run: flutter --version
       - run: flutter pub get
       - run: flutter analyze
-      - run: |
-          CHANGELOG=$(git log --oneline -5 | tr '\n' '|' | sed 's/|$//')
-          flutter build apk --release \
-            --dart-define=BUILD_SHA=$(git rev-parse --short HEAD) \
-            --dart-define=BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-            --dart-define="BUILD_CHANGELOG=$CHANGELOG"
+      - run: flutter test
+      # Without the secrets this leaves PULSE_KEYSTORE unset and the build is
+      # signed with this machine's debug key.
+      - name: Load the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PULSE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pulse.jks"
+            echo "PULSE_KEYSTORE=$RUNNER_TEMP/pulse.jks" >> "$GITHUB_ENV"
+          fi
+      - run: flutter build apk --release
+        env:
+          PULSE_KEYSTORE_PASSWORD: ${{ secrets.PULSE_KEYSTORE_PASSWORD }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: soma-alarm-release-apk
+          name: pulse-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      # Only a build signed with the permanent key can install over the last one.
+      - name: Publish the update
+        if: github.event_name == 'push' && env.PULSE_KEYSTORE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version: \(.*\)+.*/\1/p' pubspec.yaml)
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already published."
+            exit 0
+          fi
+          cp build/app/outputs/flutter-apk/app-release.apk pulse.apk
+          gh release create "v$VERSION" pulse.apk --target "$GITHUB_SHA" --title "Pulse $VERSION" --notes "Install over the version you have. Your lists are kept."

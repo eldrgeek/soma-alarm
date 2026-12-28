@@ -1,35 +1,38 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../theme/theme_provider.dart';
-import 'alarm_action_screen.dart';
-import 'alarms.dart';
-import 'home_page.dart';
-import 'web_shell.dart';
+import 'list_page.dart';
+import 'list_store.dart';
+import 'reminders.dart';
+import 'updates.dart';
 
-final navigatorKey = GlobalKey<NavigatorState>();
+class PulseApp extends StatelessWidget {
+  const PulseApp({
+    super.key,
+    required this.store,
+    this.reminders,
+    this.updates,
+  });
 
-void navigateToAlarmAction(AlarmRecord rec) {
-  navigatorKey.currentState?.push(
-    MaterialPageRoute(builder: (_) => AlarmActionScreen(record: rec)),
+  final ListStore store;
+
+  /// Null in tests, which have no notification service or network.
+  final Reminders? reminders;
+  final Updates? updates;
+
+  static ThemeData _theme(Brightness brightness) => ThemeData(
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xFFD4522A),
+      brightness: brightness,
+    ),
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
   );
-}
-
-class SomaAlarmApp extends StatelessWidget {
-  const SomaAlarmApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Consumer<ThemeProvider>(
-      builder: (context, themeProvider, _) => MaterialApp(
-        navigatorKey: navigatorKey,
-        title: 'Pulse',
-        debugShowCheckedModeBanner: false,
-        themeMode: ThemeMode.dark,
-        darkTheme: themeProvider.themeData,
-        home: const WebShell(),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Pulse',
+    debugShowCheckedModeBanner: false,
+    theme: _theme(Brightness.light),
+    darkTheme: _theme(Brightness.dark),
+    home: ListPage(store: store, reminders: reminders, updates: updates),
+  );
 }
